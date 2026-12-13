@@ -18,8 +18,8 @@ spng_set_png_buffer(ctx, buf, buf_size);
 /* Calculate output image size */
 spng_decoded_image_size(ctx, SPNG_FMT_RGBA8, &out_size);
 
-/* Get an 8-bit RGBA image regardless of PNG format */
-spng_decode_image(ctx, SPNG_FMT_RGBA8, out, out_size, 0);
+/* Supply an output buffer of at least out_size bytes for the RGBA image */
+spng_decode_image(ctx, out, out_size, SPNG_FMT_RGBA8, 0);
 
 /* Free context memory */
 spng_ctx_free(ctx);
