@@ -1079,9 +1079,10 @@ static inline int read_header(spng_ctx *ctx)
 
     ctx->cur_chunk_bytes_left = chunk.length;
 
-    if(is_critical_chunk(&chunk) && ctx->crc_action_critical == SPNG_CRC_USE) ctx->skip_crc = 1;
-    else if(ctx->crc_action_ancillary == SPNG_CRC_USE) ctx->skip_crc = 1;
-    else ctx->skip_crc = 0;
+    if(is_critical_chunk(&chunk))
+        ctx->skip_crc = (ctx->crc_action_critical == SPNG_CRC_USE);
+    else
+        ctx->skip_crc = (ctx->crc_action_ancillary == SPNG_CRC_USE);
 
     if(!ctx->skip_crc)
     {
