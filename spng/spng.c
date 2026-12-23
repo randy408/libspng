@@ -3322,6 +3322,8 @@ int spng_decode_scanline(spng_ctx *ctx, void *out, size_t len)
     unsigned processing_depth = ihdr->bit_depth;
 
     if(f.indexed) processing_depth = 8;
+    /* 16-bit samples are scaled down to their top byte in the decode loop */
+    else if(ihdr->bit_depth == 16 && (fmt & (SPNG_FMT_RGBA8 | SPNG_FMT_RGB8))) processing_depth = 8;
 
     if(fmt == SPNG_FMT_RGBA16) pixel_size = 8;
     else if(fmt == SPNG_FMT_RGB8) pixel_size = 3;
@@ -3849,12 +3851,15 @@ int spng_decode_image(spng_ctx *ctx, void *out, size_t len, int fmt, int flags)
     }
 
     if(ihdr->bit_depth == 16 && fmt & (SPNG_FMT_RGBA8 | SPNG_FMT_RGB8))
-    {/* samples are scaled down by 8 bits in the decode loop */
-        sb->red_bits -= 8;
-        sb->green_bits -= 8;
-        sb->blue_bits -= 8;
-        sb->alpha_bits -= 8;
-        sb->grayscale_bits -= 8;
+    {/* Samples are scaled down to their top byte in the decode loop, so
+        the significant bits remaining in that byte are capped at 8.
+        Subtracting 8 underflowed for sBIT values <= 8 (valid in a 16-bit
+        image) and rejected the image with SPNG_ESBIT. */
+        if(sb->red_bits > 8) sb->red_bits = 8;
+        if(sb->green_bits > 8) sb->green_bits = 8;
+        if(sb->blue_bits > 8) sb->blue_bits = 8;
+        if(sb->alpha_bits > 8) sb->alpha_bits = 8;
+        if(sb->grayscale_bits > 8) sb->grayscale_bits = 8;
 
         processing_depth = 8;
     }
