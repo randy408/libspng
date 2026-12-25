@@ -36,6 +36,9 @@ test('info', test_exe, args : 'info')
 cpp_exe = executable('cpp_exe', 'test.cpp', dependencies : spng_dep)
 test('cpp_test', cpp_exe)
 
+chrm_gama_iccp_exe = executable('test_chrm_gama_iccp', 'test_chrm_gama_iccp.c', dependencies : spng_dep)
+test('chrm_gama_iccp_test', chrm_gama_iccp_exe)
+
 subdir('images')
 subdir('crashers')
 subdir('misc')
