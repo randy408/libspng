@@ -4279,10 +4279,18 @@ static int write_chunks_before_idat(spng_ctx *ctx)
             splt = &ctx->splt_list[i];
 
             size_t name_len = strlen(splt->name);
-            length = name_len + 1;
+            size_t entry_size = 0;
 
-            if(splt->sample_depth == 8) length += splt->n_entries * 6 + 1;
-            else if(splt->sample_depth == 16) length += splt->n_entries * 10 + 1;
+            if(splt->sample_depth == 8) entry_size = 6;
+            else if(splt->sample_depth == 16) entry_size = 10;
+            else return SPNG_EINTERNAL;
+
+            if(splt->n_entries && splt->entries == NULL) return SPNG_EINTERNAL;
+
+            if(name_len + 2 > spng_u32max) return SPNG_EOVERFLOW;
+            if((size_t)splt->n_entries > (spng_u32max - (name_len + 2)) / entry_size) return SPNG_EOVERFLOW;
+
+            length = name_len + 2 + (size_t)splt->n_entries * entry_size;
 
             ret = write_header(ctx, type_splt, length, &cdata);
             if(ret) return ret;
@@ -4295,22 +4303,24 @@ static int write_chunks_before_idat(spng_ctx *ctx)
             {
                 for(k=0; k < splt->n_entries; k++)
                 {
-                    cdata[k * 6 + 0] = splt->entries[k].red;
-                    cdata[k * 6 + 1] = splt->entries[k].green;
-                    cdata[k * 6 + 2] = splt->entries[k].blue;
-                    cdata[k * 6 + 3] = splt->entries[k].alpha;
-                    write_u16(cdata + k * 6 + 4, splt->entries[k].frequency);
+                    size_t off = (size_t)k * 6;
+                    cdata[off + 0] = splt->entries[k].red;
+                    cdata[off + 1] = splt->entries[k].green;
+                    cdata[off + 2] = splt->entries[k].blue;
+                    cdata[off + 3] = splt->entries[k].alpha;
+                    write_u16(cdata + off + 4, splt->entries[k].frequency);
                 }
             }
             else if(splt->sample_depth == 16)
             {
                 for(k=0; k < splt->n_entries; k++)
                 {
-                    write_u16(cdata + k * 10 + 0, splt->entries[k].red);
-                    write_u16(cdata + k * 10 + 2, splt->entries[k].green);
-                    write_u16(cdata + k * 10 + 4, splt->entries[k].blue);
-                    write_u16(cdata + k * 10 + 6, splt->entries[k].alpha);
-                    write_u16(cdata + k * 10 + 8, splt->entries[k].frequency);
+                    size_t off = (size_t)k * 10;
+                    write_u16(cdata + off + 0, splt->entries[k].red);
+                    write_u16(cdata + off + 2, splt->entries[k].green);
+                    write_u16(cdata + off + 4, splt->entries[k].blue);
+                    write_u16(cdata + off + 6, splt->entries[k].alpha);
+                    write_u16(cdata + off + 8, splt->entries[k].frequency);
                 }
             }
 
@@ -5939,6 +5949,12 @@ int spng_set_splt(spng_ctx *ctx, struct spng_splt *splt, uint32_t n_splt)
     {
         if(check_png_keyword(splt[i].name)) return SPNG_ESPLT_NAME;
         if( !(splt[i].sample_depth == 8 || splt[i].sample_depth == 16) ) return SPNG_ESPLT_DEPTH;
+        if(!splt[i].n_entries) return SPNG_ECHUNK_SIZE;
+        if(splt[i].entries == NULL) return 1;
+
+        size_t entry_size = splt[i].sample_depth == 8 ? 6 : 10;
+        size_t name_len = strlen(splt[i].name);
+        if((size_t)splt[i].n_entries > (spng_u32max - (name_len + 2)) / entry_size) return SPNG_ECHUNK_STDLEN;
     }
 
     if(ctx->stored.splt && !ctx->user.splt)
