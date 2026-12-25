@@ -36,6 +36,9 @@ test('info', test_exe, args : 'info')
 cpp_exe = executable('cpp_exe', 'test.cpp', dependencies : spng_dep)
 test('cpp_test', cpp_exe)
 
+splt_exe = executable('test_splt', 'test_splt.c', dependencies : spng_dep)
+test('splt_test', splt_exe)
+
 subdir('images')
 subdir('crashers')
 subdir('misc')
