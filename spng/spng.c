@@ -5582,7 +5582,7 @@ int spng_get_unknown_chunks(spng_ctx *ctx, struct spng_unknown_chunk *chunks, ui
 
     if(*n_chunks < ctx->n_chunks) return 1;
 
-    memcpy(chunks, ctx->chunk_list, sizeof(struct spng_unknown_chunk));
+    memcpy(chunks, ctx->chunk_list, (size_t)ctx->n_chunks * sizeof(struct spng_unknown_chunk));
 
     return 0;
 }
@@ -5977,6 +5977,8 @@ int spng_set_unknown_chunks(spng_ctx *ctx, struct spng_unknown_chunk *chunks, ui
 {
     if(!n_chunks) return 1;
     SPNG_SET_CHUNK_BOILERPLATE(chunks);
+
+    if(sizeof(struct spng_unknown_chunk) > SIZE_MAX / n_chunks) return SPNG_EOVERFLOW;
 
     uint32_t i;
     for(i=0; i < n_chunks; i++)

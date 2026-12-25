@@ -36,6 +36,9 @@ test('info', test_exe, args : 'info')
 cpp_exe = executable('cpp_exe', 'test.cpp', dependencies : spng_dep)
 test('cpp_test', cpp_exe)
 
+unknown_chunks_exe = executable('test_unknown_chunks', 'test_unknown_chunks.c', dependencies : spng_dep)
+test('unknown_chunks_test', unknown_chunks_exe)
+
 subdir('images')
 subdir('crashers')
 subdir('misc')
