@@ -4088,7 +4088,11 @@ static int write_chunks_before_idat(spng_ctx *ctx)
         length = name_len + 2;
         length += dest_len;
 
-        if(dest_len > length) return SPNG_EOVERFLOW;
+        if(dest_len > length)
+        {
+            spng__free(ctx, buf);
+            return SPNG_EOVERFLOW;
+        }
 
         unsigned char *cdata = NULL;
 
@@ -5672,20 +5676,28 @@ int spng_set_trns(spng_ctx *ctx, struct spng_trns *trns)
     return 0;
 }
 
+static int double_to_u32_scaled(double val, uint32_t *out)
+{
+    double scaled = val * 100000.0;
+    if(!(scaled >= 0.0 && scaled <= (double)spng_u32max)) return 1;
+    *out = (uint32_t)scaled;
+    return 0;
+}
+
 int spng_set_chrm(spng_ctx *ctx, struct spng_chrm *chrm)
 {
     SPNG_SET_CHUNK_BOILERPLATE(chrm);
 
     struct spng_chrm_int chrm_int;
 
-    chrm_int.white_point_x = (uint32_t)(chrm->white_point_x * 100000.0);
-    chrm_int.white_point_y = (uint32_t)(chrm->white_point_y * 100000.0);
-    chrm_int.red_x = (uint32_t)(chrm->red_x * 100000.0);
-    chrm_int.red_y = (uint32_t)(chrm->red_y * 100000.0);
-    chrm_int.green_x = (uint32_t)(chrm->green_x * 100000.0);
-    chrm_int.green_y = (uint32_t)(chrm->green_y * 100000.0);
-    chrm_int.blue_x = (uint32_t)(chrm->blue_x * 100000.0);
-    chrm_int.blue_y = (uint32_t)(chrm->blue_y * 100000.0);
+    if(double_to_u32_scaled(chrm->white_point_x, &chrm_int.white_point_x) ||
+       double_to_u32_scaled(chrm->white_point_y, &chrm_int.white_point_y) ||
+       double_to_u32_scaled(chrm->red_x, &chrm_int.red_x) ||
+       double_to_u32_scaled(chrm->red_y, &chrm_int.red_y) ||
+       double_to_u32_scaled(chrm->green_x, &chrm_int.green_x) ||
+       double_to_u32_scaled(chrm->green_y, &chrm_int.green_y) ||
+       double_to_u32_scaled(chrm->blue_x, &chrm_int.blue_x) ||
+       double_to_u32_scaled(chrm->blue_y, &chrm_int.blue_y)) return SPNG_ECHRM;
 
     if(check_chrm_int(&chrm_int)) return SPNG_ECHRM;
 
@@ -5715,8 +5727,9 @@ int spng_set_gama(spng_ctx *ctx, double gamma)
 {
     SPNG_SET_CHUNK_BOILERPLATE(ctx);
 
-    uint32_t gama = gamma * 100000.0;
+    uint32_t gama = 0;
 
+    if(double_to_u32_scaled(gamma, &gama)) return 1;
     if(!gama) return 1;
     if(gama > spng_u32max) return 1;
 
@@ -5749,6 +5762,7 @@ int spng_set_iccp(spng_ctx *ctx, struct spng_iccp *iccp)
 
     if(check_png_keyword(iccp->profile_name)) return SPNG_EICCP_NAME;
     if(!iccp->profile_len) return SPNG_ECHUNK_SIZE;
+    if(iccp->profile == NULL) return 1;
     if(iccp->profile_len > spng_u32max) return SPNG_ECHUNK_STDLEN;
 
     if(ctx->iccp.profile && !ctx->user.iccp) spng__free(ctx, ctx->iccp.profile);
