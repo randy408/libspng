@@ -64,6 +64,8 @@
         static void defilter_paeth3(size_t rowbytes, unsigned char *row, const unsigned char *prev);
         static void defilter_paeth4(size_t rowbytes, unsigned char *row, const unsigned char *prev);
 
+        static size_t filter_sums_simd(const unsigned char *prev, const unsigned char *row, size_t size, unsigned bpp, int32_t sums[5]);
+
         #if defined(SPNG_ARM)
         static uint32_t expand_palette_rgba8_neon(unsigned char *row, const unsigned char *scanline, const unsigned char *plte, uint32_t width);
         static uint32_t expand_palette_rgb8_neon(unsigned char *row, const unsigned char *scanline, const unsigned char *plte, uint32_t width);
@@ -1601,17 +1603,15 @@ static int filter_scanline(unsigned char *filtered, const unsigned char *prev_sc
     return 0;
 }
 
+/* Sum of the filtered bytes in [start, size), "size" must not exceed INT32_MAX / 128 */
 static int32_t filter_sum(const unsigned char *prev_scanline, const unsigned char *scanline,
-                          size_t size, unsigned bytes_per_pixel, const unsigned filter)
+                          size_t start, size_t size, unsigned bytes_per_pixel, const unsigned filter)
 {
-    /* prevent potential over/underflow, bails out at a width of ~8M pixels for RGBA8 */
-    if(size > (INT32_MAX / 128)) return INT32_MAX;
-
-    uint32_t i;
+    size_t i;
     int32_t sum = 0;
     uint8_t x, a, b, c;
 
-    for(i=0; i < size; i++)
+    for(i=start; i < size; i++)
     {
         if(i >= bytes_per_pixel)
         {
@@ -1674,7 +1674,8 @@ static unsigned get_best_filter(const unsigned char *prev_scanline, const unsign
     unsigned int best_filter = 0;
     enum spng_filter_choice flag;
     int32_t sum, best_score = INT32_MAX;
-    int32_t filter_scores[5] = { INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX };
+    int32_t sums[5] = { 0 };
+    size_t simd_end = 0;
 
     if( !(choices & (choices - 1)) )
     {/* only one choice/bit is set */
@@ -1684,18 +1685,29 @@ static unsigned get_best_filter(const unsigned char *prev_scanline, const unsign
         }
     }
 
+    /* prevent potential over/underflow, bails out at a width of ~8M pixels for RGBA8 */
+    if(scanline_width > (INT32_MAX / 128)) return SPNG_FILTER_NONE;
+
+#ifndef SPNG_DISABLE_OPT
+    /* Scores all filters for the bytes in [bytes_per_pixel, simd_end) */
+    simd_end = filter_sums_simd(prev_scanline, scanline, scanline_width, bytes_per_pixel, sums);
+#endif
+
     for(i=0; i < 5; i++)
     {
         flag = 1 << (i + 3);
 
-        if(choices & flag) sum = filter_sum(prev_scanline, scanline, scanline_width, bytes_per_pixel, i);
-        else continue;
+        if( !(choices & flag) ) continue;
 
-        filter_scores[i] = abs(sum);
+        sum = sums[i];
 
-        if(filter_scores[i] < best_score)
+        if(simd_end) sum += filter_sum(prev_scanline, scanline, 0, bytes_per_pixel, bytes_per_pixel, i);
+
+        sum += filter_sum(prev_scanline, scanline, simd_end, scanline_width, bytes_per_pixel, i);
+
+        if(sum < best_score)
         {
-            best_score = filter_scores[i];
+            best_score = sum;
             best_filter = i;
         }
     }
@@ -6569,6 +6581,69 @@ static void defilter_paeth4(size_t rowbytes, unsigned char *row, const unsigned 
     }
 }
 
+/* Adds up the filtered bytes as signed magnitudes for all five filters in one pass,
+   starting from the second pixel. Returns the offset of the first byte that was not
+   processed or 0 if the row is too short, the caller should handle the remaining bytes.
+
+   The Paeth predictor is min(a, b) or max(a, b), whichever is on the other side of c,
+   unless c is between them: with x = max(a, b) - c and y = c - min(a, b), both saturated,
+   it is c if |x - y| < min(x, y), otherwise min(a, b) if x <= y, otherwise max(a, b).
+*/
+static size_t filter_sums_simd(const unsigned char *prev, const unsigned char *row, size_t size, unsigned bpp, int32_t sums[5])
+{
+    size_t i;
+    int k;
+
+    if(size < (size_t)bpp + 16) return 0;
+
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i one = _mm_set1_epi8(1);
+    __m128i sum[5] = { zero, zero, zero, zero, zero };
+
+    for(i=bpp; size - i >= 16; i += 16)
+    {
+        const __m128i d = _mm_loadu_si128((const __m128i*)(row + i));
+        const __m128i a = _mm_loadu_si128((const __m128i*)(row + i - bpp));
+        const __m128i b = _mm_loadu_si128((const __m128i*)(prev + i));
+        const __m128i c = _mm_loadu_si128((const __m128i*)(prev + i - bpp));
+
+        /* _mm_avg_epu8() rounds up, the filter rounds down */
+        const __m128i avg = _mm_sub_epi8(_mm_avg_epu8(a, b), _mm_and_si128(_mm_xor_si128(a, b), one));
+
+        const __m128i lo = _mm_min_epu8(a, b);
+        const __m128i hi = _mm_max_epu8(a, b);
+        const __m128i x = _mm_subs_epu8(hi, c);
+        const __m128i y = _mm_subs_epu8(c, lo);
+        const __m128i min_xy = _mm_min_epu8(x, y);
+        const __m128i diff = _mm_sub_epi8(_mm_max_epu8(x, y), min_xy);
+        const __m128i use_lo = _mm_cmpeq_epi8(min_xy, x);
+        const __m128i not_c = _mm_cmpeq_epi8(_mm_max_epu8(diff, min_xy), diff);
+
+        __m128i paeth = _mm_or_si128(_mm_and_si128(use_lo, lo), _mm_andnot_si128(use_lo, hi));
+        paeth = _mm_or_si128(_mm_and_si128(not_c, paeth), _mm_andnot_si128(not_c, c));
+
+        __m128i v[5];
+        v[0] = d;
+        v[1] = _mm_sub_epi8(d, a);
+        v[2] = _mm_sub_epi8(d, b);
+        v[3] = _mm_sub_epi8(d, avg);
+        v[4] = _mm_sub_epi8(d, paeth);
+
+        for(k=0; k < 5; k++)
+        {
+            v[k] = _mm_min_epu8(v[k], _mm_sub_epi8(zero, v[k]));
+            sum[k] = _mm_add_epi32(sum[k], _mm_sad_epu8(v[k], zero));
+        }
+    }
+
+    for(k=0; k < 5; k++)
+    {
+        sums[k] = _mm_cvtsi128_si32(_mm_add_epi32(sum[k], _mm_srli_si128(sum[k], 8)));
+    }
+
+    return i;
+}
+
 #endif /* SPNG_X86 */
 
 
@@ -6979,6 +7054,59 @@ static uint32_t expand_palette_rgb8_neon(unsigned char *row, const unsigned char
     }
 
     return count * scanline_stride;
+}
+
+/* Adds up the filtered bytes as signed magnitudes for all five filters in one pass,
+   starting from the second pixel. Returns the offset of the first byte that was not
+   processed or 0 if the row is too short, the caller should handle the remaining bytes.
+
+   The Paeth predictor is min(a, b) or max(a, b), whichever is on the other side of c,
+   unless c is between them: with x = max(a, b) - c and y = c - min(a, b), both saturated,
+   it is c if |x - y| < min(x, y), otherwise min(a, b) if x <= y, otherwise max(a, b).
+*/
+static size_t filter_sums_simd(const unsigned char *prev, const unsigned char *row, size_t size, unsigned bpp, int32_t sums[5])
+{
+    size_t i;
+    int k;
+
+    if(size < (size_t)bpp + 16) return 0;
+
+    uint32x4_t sum[5];
+
+    for(k=0; k < 5; k++) sum[k] = vdupq_n_u32(0);
+
+    for(i=bpp; size - i >= 16; i += 16)
+    {
+        const uint8x16_t d = vld1q_u8(row + i);
+        const uint8x16_t a = vld1q_u8(row + i - bpp);
+        const uint8x16_t b = vld1q_u8(prev + i);
+        const uint8x16_t c = vld1q_u8(prev + i - bpp);
+
+        const uint8x16_t lo = vminq_u8(a, b);
+        const uint8x16_t hi = vmaxq_u8(a, b);
+        const uint8x16_t x = vqsubq_u8(hi, c);
+        const uint8x16_t y = vqsubq_u8(c, lo);
+
+        uint8x16_t paeth = vbslq_u8(vcleq_u8(x, y), lo, hi);
+        paeth = vbslq_u8(vcltq_u8(vabdq_u8(x, y), vminq_u8(x, y)), c, paeth);
+
+        uint8x16_t v[5];
+        v[0] = d;
+        v[1] = vsubq_u8(d, a);
+        v[2] = vsubq_u8(d, b);
+        v[3] = vsubq_u8(d, vhaddq_u8(a, b));
+        v[4] = vsubq_u8(d, paeth);
+
+        for(k=0; k < 5; k++)
+        {
+            v[k] = vreinterpretq_u8_s8(vabsq_s8(vreinterpretq_s8_u8(v[k])));
+            sum[k] = vpadalq_u16(sum[k], vpaddlq_u8(v[k]));
+        }
+    }
+
+    for(k=0; k < 5; k++) sums[k] = (int32_t)vaddvq_u32(sum[k]);
+
+    return i;
 }
 
 #endif /* SPNG_ARM */
