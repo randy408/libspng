@@ -1570,6 +1570,56 @@ static int extended_tests(FILE *file, int fmt)
         ret = 1;
     }
 
+    if(ret) goto cleanup;
+
+    /* The chunk count limit can be raised or lowered, but not below the number of stored chunks */
+    static const struct { int limit, decode_ret; } limits[3] =
+    {
+        { 2000, 0 },
+        { 1, 0 },
+        { 0, SPNG_ECHUNK_LIMITS }
+    };
+
+    for(i=0; i < 3; i++)
+    {
+        int limit = -1;
+
+        spng_ctx_free(dec);
+        dec = spng_ctx_new(0);
+
+        spng_set_png_buffer(dec, encoded, bytes_encoded);
+        spng_set_option(dec, SPNG_KEEP_UNKNOWN_CHUNKS, 1);
+
+        int e = spng_set_option(dec, SPNG_CHUNK_COUNT_LIMIT, limits[i].limit);
+
+        spng_get_option(dec, SPNG_CHUNK_COUNT_LIMIT, &limit);
+
+        if(e || limit != limits[i].limit)
+        {
+            printf("setting chunk count limit failed (%d): expected %d, got %d\n", e, limits[i].limit, limit);
+            ret = 1;
+            goto cleanup;
+        }
+
+        /* The image has a single unknown chunk, PLTE does not count towards the limit */
+        e = spng_decode_chunks(dec);
+
+        if(e != limits[i].decode_ret)
+        {
+            printf("unexpected return value with chunk count limit %d (expected %d, got %d)\n",
+                    limits[i].limit, limits[i].decode_ret, e);
+            ret = 1;
+            goto cleanup;
+        }
+
+        if(!e && !spng_set_option(dec, SPNG_CHUNK_COUNT_LIMIT, 0))
+        {
+            printf("chunk count limit set below the number of stored chunks\n");
+            ret = 1;
+            goto cleanup;
+        }
+    }
+
 cleanup:
     free(image);
     free(encoded);
