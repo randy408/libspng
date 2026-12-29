@@ -1570,6 +1570,41 @@ static int extended_tests(FILE *file, int fmt)
         ret = 1;
     }
 
+    if(ret) goto cleanup;
+
+    /* A write error on the last IDAT chunk must be returned to the caller */
+    static const int encode_flags[2] = { 0, SPNG_ENCODE_FINALIZE };
+
+    for(i=0; i < 2; i++)
+    {
+        spng_ctx_free(enc);
+        enc = spng_ctx_new(SPNG_CTX_ENCODER);
+
+        /* Stop one byte before the end of the last IDAT, the IEND chunk is 12 bytes */
+        state.data = encoded;
+        state.bytes_left = bytes_encoded - 12 - 1;
+
+        spng_set_png_stream(enc, stream_write_checked, &state);
+
+        spng_set_option(enc, SPNG_IMG_COMPRESSION_LEVEL, compression_level);
+
+        spng_set_ihdr(enc, &ihdr);
+
+        if(plte.n_entries) spng_set_plte(enc, &plte);
+
+        spng_set_unknown_chunks(enc, &chunk, 1);
+
+        int e = spng_encode_image(enc, image, image_size, fmt, encode_flags[i]);
+
+        if(e != SPNG_IO_EOF)
+        {
+            printf("unexpected return value for truncated stream (flags: %d, expected %d, got %d)\n",
+                    encode_flags[i], SPNG_IO_EOF, e);
+            ret = 1;
+            goto cleanup;
+        }
+    }
+
 cleanup:
     free(image);
     free(encoded);

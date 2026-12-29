@@ -4613,7 +4613,7 @@ static int encode_scanline(spng_ctx *ctx, const void *scanline, size_t len)
     if(ret == SPNG_EOI)
     {
         int error = finish_idat(ctx);
-        if(error) encode_err(ctx, error);
+        if(error) return encode_err(ctx, error);
 
         if(f.finalize)
         {
