@@ -5672,20 +5672,34 @@ int spng_set_trns(spng_ctx *ctx, struct spng_trns *trns)
     return 0;
 }
 
+static int scale_double_to_u32(double val, uint32_t *out)
+{
+    double scaled = val * 100000.0;
+
+    if(!(scaled >= 0.0 && scaled <= (double)spng_u32max)) return 1;
+
+    *out = (uint32_t)scaled;
+
+    return 0;
+}
+
 int spng_set_chrm(spng_ctx *ctx, struct spng_chrm *chrm)
 {
     SPNG_SET_CHUNK_BOILERPLATE(chrm);
 
     struct spng_chrm_int chrm_int;
 
-    chrm_int.white_point_x = (uint32_t)(chrm->white_point_x * 100000.0);
-    chrm_int.white_point_y = (uint32_t)(chrm->white_point_y * 100000.0);
-    chrm_int.red_x = (uint32_t)(chrm->red_x * 100000.0);
-    chrm_int.red_y = (uint32_t)(chrm->red_y * 100000.0);
-    chrm_int.green_x = (uint32_t)(chrm->green_x * 100000.0);
-    chrm_int.green_y = (uint32_t)(chrm->green_y * 100000.0);
-    chrm_int.blue_x = (uint32_t)(chrm->blue_x * 100000.0);
-    chrm_int.blue_y = (uint32_t)(chrm->blue_y * 100000.0);
+    if(scale_double_to_u32(chrm->white_point_x, &chrm_int.white_point_x) ||
+       scale_double_to_u32(chrm->white_point_y, &chrm_int.white_point_y) ||
+       scale_double_to_u32(chrm->red_x, &chrm_int.red_x) ||
+       scale_double_to_u32(chrm->red_y, &chrm_int.red_y) ||
+       scale_double_to_u32(chrm->green_x, &chrm_int.green_x) ||
+       scale_double_to_u32(chrm->green_y, &chrm_int.green_y) ||
+       scale_double_to_u32(chrm->blue_x, &chrm_int.blue_x) ||
+       scale_double_to_u32(chrm->blue_y, &chrm_int.blue_y))
+    {
+        return SPNG_ECHRM;
+    }
 
     if(check_chrm_int(&chrm_int)) return SPNG_ECHRM;
 
@@ -5715,10 +5729,10 @@ int spng_set_gama(spng_ctx *ctx, double gamma)
 {
     SPNG_SET_CHUNK_BOILERPLATE(ctx);
 
-    uint32_t gama = gamma * 100000.0;
+    uint32_t gama;
+    if(scale_double_to_u32(gamma, &gama)) return 1;
 
     if(!gama) return 1;
-    if(gama > spng_u32max) return 1;
 
     ctx->gama = gama;
 
