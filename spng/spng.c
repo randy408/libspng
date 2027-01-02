@@ -535,10 +535,19 @@ static void u16_row_to_bigendian(void *row, size_t size)
     }
 }
 
+#if defined(SPNG_ARM)
+static uint32_t expand_rgb8_neon(const unsigned char *row, unsigned char *out, uint32_t n);
+#endif
+
 static void rgb8_row_to_rgba8(const unsigned char *row, unsigned char *out, uint32_t n)
 {
     uint32_t i;
-    for(i=0; i < n; i++)
+#if defined(SPNG_ARM)
+    i = expand_rgb8_neon(row, out, n);
+#else
+    i = 0;
+#endif
+    for(; i < n; i++)
     {
         memcpy(out + i * 4, row + i * 3, 3);
         out[i*4+3] = 255;
@@ -6836,6 +6845,22 @@ static void defilter_avg4(size_t rowbytes, unsigned char *row, const unsigned ch
         vdest_val = png_ldr(uint32x2x4_t, &vdest);
         vst4_lane_u32(png_ptr(uint32_t,rp), vdest_val, 0);
     }
+}
+
+static uint32_t expand_rgb8_neon(const unsigned char *row, unsigned char *out, uint32_t n)
+{
+    uint32_t i = 0;
+    uint8x16x4_t rgba;
+    rgba.val[3] = vdupq_n_u8(255);
+    for(; n - i >= 16; i += 16)
+    {
+        uint8x16x3_t rgb = vld3q_u8(row + (size_t)i * 3);
+        rgba.val[0] = rgb.val[0];
+        rgba.val[1] = rgb.val[1];
+        rgba.val[2] = rgb.val[2];
+        vst4q_u8(out + (size_t)i * 4, rgba);
+    }
+    return i;
 }
 
 static uint8x8_t paeth_arm(uint8x8_t a, uint8x8_t b, uint8x8_t c)
