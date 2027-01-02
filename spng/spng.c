@@ -6613,6 +6613,60 @@ static void defilter_paeth4(size_t rowbytes, unsigned char *row, const unsigned 
     #include <arm_neon.h>
 #endif
 
+#if defined(__aarch64__) && defined(__AARCH64EL__)
+/* Form four independent pixel prefixes with shifts of one and two
+ * pixels. Only the addition of the preceding block's last pixel
+ * depends on the previous iteration. Addition wraps modulo 256. */
+static void defilter_sub3(size_t rowbytes, unsigned char *row)
+{
+    const uint8x16_t zero = vdupq_n_u8(0);
+    const uint8x16_t last = {9,10,11, 9,10,11, 9,10,11, 9,10,11, 9,10,11,9};
+    uint8x16_t carry = zero;
+    while(rowbytes >= 16)
+    {
+        uint8x16_t x = vld1q_u8(row);
+        x = vaddq_u8(x, vextq_u8(zero, x, 13));
+        x = vaddq_u8(x, vextq_u8(zero, x, 10));
+        x = vaddq_u8(x, carry);
+        memcpy(row, &x, 12);
+        carry = vqtbl1q_u8(x, last);
+        row += 12;
+        rowbytes -= 12;
+    }
+    unsigned char prev[3];
+    memcpy(prev, &carry, 3);
+    for(size_t i = 0; i < rowbytes; i++)
+    {
+        row[i] += prev[i % 3];
+        prev[i % 3] = row[i];
+    }
+}
+
+static void defilter_sub4(size_t rowbytes, unsigned char *row)
+{
+    const uint8x16_t zero = vdupq_n_u8(0);
+    uint8x16_t carry = zero;
+    while(rowbytes >= 16)
+    {
+        uint8x16_t x = vld1q_u8(row);
+        x = vaddq_u8(x, vextq_u8(zero, x, 12));
+        x = vaddq_u8(x, vextq_u8(zero, x, 8));
+        x = vaddq_u8(x, carry);
+        vst1q_u8(row, x);
+        carry = vreinterpretq_u8_u32(vdupq_laneq_u32(vreinterpretq_u32_u8(x), 3));
+        row += 16;
+        rowbytes -= 16;
+    }
+    unsigned char prev[4];
+    memcpy(prev, &carry, 4);
+    for(size_t i = 0; i < rowbytes; i++)
+    {
+        row[i] += prev[i % 4];
+        prev[i % 4] = row[i];
+    }
+}
+
+#else
 static void defilter_sub3(size_t rowbytes, unsigned char *row)
 {
     unsigned char *rp = row;
@@ -6679,6 +6733,8 @@ static void defilter_sub4(size_t rowbytes, unsigned char *row)
         vst4_lane_u32(png_ptr(uint32_t,rp), vdest_val, 0);
     }
 }
+
+#endif
 
 static void defilter_avg3(size_t rowbytes, unsigned char *row, const unsigned char *prev_row)
 {
