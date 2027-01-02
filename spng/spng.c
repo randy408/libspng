@@ -6784,28 +6784,27 @@ static void defilter_avg4(size_t rowbytes, unsigned char *row, const unsigned ch
 
 static uint8x8_t paeth_arm(uint8x8_t a, uint8x8_t b, uint8x8_t c)
 {
-    uint8x8_t d, e;
-    uint16x8_t p1, pa, pb, pc;
+    /* Paeth selects the high endpoint when 3c <= 2lo + hi,
+     * the low endpoint when 3c >= lo + 2hi, and c in between. */
+    uint8x8_t lo = vmin_u8(a, b);
+    uint8x8_t hi = vmax_u8(a, b);
+    uint16x8_t triple = vaddw_u8(vaddl_u8(c, c), c);
+    int16x8_t t = vreinterpretq_s16_u16(vsubq_u16(triple, vaddl_u8(a, b)));
+    uint8x8_t high = vmovn_u16(vcleq_s16(t, vreinterpretq_s16_u16(vmovl_u8(lo))));
+    uint8x8_t low = vmovn_u16(vcgeq_s16(t, vreinterpretq_s16_u16(vmovl_u8(hi))));
+    return vbsl_u8(high, hi, vbsl_u8(low, lo, c));
+}
 
-    p1 = vaddl_u8(a, b); /* a + b */
-    pc = vaddl_u8(c, c); /* c * 2 */
-    pa = vabdl_u8(b, c); /* pa */
-    pb = vabdl_u8(a, c); /* pb */
-    pc = vabdq_u16(p1, pc); /* pc */
-
-    p1 = vcleq_u16(pa, pb); /* pa <= pb */
-    pa = vcleq_u16(pa, pc); /* pa <= pc */
-    pb = vcleq_u16(pb, pc); /* pb <= pc */
-
-    p1 = vandq_u16(p1, pa); /* pa <= pb && pa <= pc */
-
-    d = vmovn_u16(pb);
-    e = vmovn_u16(p1);
-
-    d = vbsl_u8(d, b, c);
-    e = vbsl_u8(e, a, d);
-
-    return e;
+/* If left == upper left, Paeth predicts above. A zero residual
+ * preserves that equality for the next pixel throughout the block. */
+static int paeth_can_copy(const unsigned char *row, uint8x16_t first,
+                          uint8x8_t left,
+                          uint8x8_t upper_left, uint32_t mask)
+{
+    uint8x16_t bits = vorrq_u8(first, vld1q_u8(row + 16));
+    bits = vorrq_u8(bits, vld1q_u8(row + 32));
+    if(vmaxvq_u8(bits)) return 0;
+    return !(vget_lane_u32(vreinterpret_u32_u8(veor_u8(left, upper_left)), 0) & mask);
 }
 
 static void defilter_paeth3(size_t rowbytes, unsigned char *row, const unsigned char *prev_row)
@@ -6827,6 +6826,22 @@ static void defilter_paeth3(size_t rowbytes, unsigned char *row, const unsigned 
 
     for (; rp < rp_stop; pp += 12)
     {
+        if(rp_stop - rp >= 48 &&
+           paeth_can_copy(rp, vcombine_u8(vrp.val[0], vrp.val[1]), vdest.val[3], vlast, 0xffffffu))
+        {
+            uint8x16_t tail = vld1q_u8(pp + 32);
+            memcpy(rp, pp, 32);
+            vst1q_u8(rp + 32, tail);
+            vlast = vext_u8(vget_high_u8(tail), vdup_n_u8(0), 5);
+            vdest.val[3] = vlast;
+            rp += 48;
+            pp += 36;
+            vtmp = vld1q_u8(rp);
+            vrpt = png_ptr(uint8x8x2_t,&vtmp);
+            vrp = *vrpt;
+            continue;
+        }
+
         uint8x8x2_t *vppt;
         uint8x8x2_t vpp;
         uint8x8_t vtmp1, vtmp2, vtmp3;
@@ -6884,6 +6899,18 @@ static void defilter_paeth4(size_t rowbytes, unsigned char *row, const unsigned 
 
     for (; rp < rp_stop; rp += 16, pp += 16)
     {
+        if(rp_stop - rp >= 48 && paeth_can_copy(rp, vld1q_u8(rp), vdest.val[3], vlast, UINT32_MAX))
+        {
+            uint8x16_t tail = vld1q_u8(pp + 32);
+            memcpy(rp, pp, 32);
+            vst1q_u8(rp + 32, tail);
+            vlast = vext_u8(vget_high_u8(tail), vdup_n_u8(0), 4);
+            vdest.val[3] = vlast;
+            rp += 32;
+            pp += 32;
+            continue;
+        }
+
         uint32x2x4_t vtmp;
         uint8x8x4_t *vrpt, *vppt;
         uint8x8x4_t vrp, vpp;
