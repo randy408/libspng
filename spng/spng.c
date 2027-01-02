@@ -6795,6 +6795,18 @@ static uint8x8_t paeth_arm(uint8x8_t a, uint8x8_t b, uint8x8_t c)
     return vbsl_u8(high, hi, vbsl_u8(low, lo, c));
 }
 
+/* If left == upper left, Paeth predicts above. A zero residual
+ * preserves that equality for the next pixel throughout the block. */
+static int paeth_can_copy(const unsigned char *row, uint8x16_t first,
+                          uint8x8_t left,
+                          uint8x8_t upper_left, uint32_t mask)
+{
+    uint8x16_t bits = vorrq_u8(first, vld1q_u8(row + 16));
+    bits = vorrq_u8(bits, vld1q_u8(row + 32));
+    if(vmaxvq_u8(bits)) return 0;
+    return !(vget_lane_u32(vreinterpret_u32_u8(veor_u8(left, upper_left)), 0) & mask);
+}
+
 static void defilter_paeth3(size_t rowbytes, unsigned char *row, const unsigned char *prev_row)
 {
     unsigned char *rp = row;
@@ -6814,6 +6826,22 @@ static void defilter_paeth3(size_t rowbytes, unsigned char *row, const unsigned 
 
     for (; rp < rp_stop; pp += 12)
     {
+        if(rp_stop - rp >= 48 &&
+           paeth_can_copy(rp, vcombine_u8(vrp.val[0], vrp.val[1]), vdest.val[3], vlast, 0xffffffu))
+        {
+            uint8x16_t tail = vld1q_u8(pp + 32);
+            memcpy(rp, pp, 32);
+            vst1q_u8(rp + 32, tail);
+            vlast = vext_u8(vget_high_u8(tail), vdup_n_u8(0), 5);
+            vdest.val[3] = vlast;
+            rp += 48;
+            pp += 36;
+            vtmp = vld1q_u8(rp);
+            vrpt = png_ptr(uint8x8x2_t,&vtmp);
+            vrp = *vrpt;
+            continue;
+        }
+
         uint8x8x2_t *vppt;
         uint8x8x2_t vpp;
         uint8x8_t vtmp1, vtmp2, vtmp3;
@@ -6871,6 +6899,18 @@ static void defilter_paeth4(size_t rowbytes, unsigned char *row, const unsigned 
 
     for (; rp < rp_stop; rp += 16, pp += 16)
     {
+        if(rp_stop - rp >= 48 && paeth_can_copy(rp, vld1q_u8(rp), vdest.val[3], vlast, UINT32_MAX))
+        {
+            uint8x16_t tail = vld1q_u8(pp + 32);
+            memcpy(rp, pp, 32);
+            vst1q_u8(rp + 32, tail);
+            vlast = vext_u8(vget_high_u8(tail), vdup_n_u8(0), 4);
+            vdest.val[3] = vlast;
+            rp += 32;
+            pp += 32;
+            continue;
+        }
+
         uint32x2x4_t vtmp;
         uint8x8x4_t *vrpt, *vppt;
         uint8x8x4_t vrp, vpp;
