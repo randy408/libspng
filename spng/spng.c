@@ -3460,7 +3460,7 @@ int spng_decode_scanline(spng_ctx *ctx, void *out, size_t len)
             {
                 gray_8 = get_sample(&iter);
 
-                if(f.apply_trns && ctx->trns.gray == gray_8) a_8 = 0;
+                if(f.apply_trns && trns_px[0] == gray_8) a_8 = 0;
                 else a_8 = 255;
 
                 r_8 = gray_8; g_8 = gray_8; b_8 = gray_8;
@@ -3922,7 +3922,18 @@ int spng_decode_image(spng_ctx *ctx, void *out, size_t len, int fmt, int flags)
         uint16_t mask = ~0;
         if(ctx->ihdr.bit_depth < 16) mask = (1 << ctx->ihdr.bit_depth) - 1;
 
-        if(fmt & (SPNG_FMT_RGBA8 | SPNG_FMT_RGBA16))
+        if(ihdr->color_type == SPNG_COLOR_TYPE_GRAYSCALE)
+        {
+            if(ihdr->bit_depth == 16)
+            {
+                memcpy(trns_px, &ctx->trns.gray, 2);
+            }
+            else
+            {
+                trns_px[0] = ctx->trns.gray & mask;
+            }
+        }
+        else if(fmt & (SPNG_FMT_RGBA8 | SPNG_FMT_RGBA16))
         {
             if(ihdr->color_type == SPNG_COLOR_TYPE_TRUECOLOR)
             {
@@ -3938,17 +3949,6 @@ int spng_decode_image(spng_ctx *ctx, void *out, size_t len, int fmt, int flags)
                     trns_px[1] = ctx->trns.green & mask;
                     trns_px[2] = ctx->trns.blue & mask;
                 }
-            }
-        }
-        else if(ihdr->color_type == SPNG_COLOR_TYPE_GRAYSCALE) // fmt == SPNG_FMT_GA8 &&
-        {
-            if(ihdr->bit_depth == 16)
-            {
-                memcpy(trns_px, &ctx->trns.gray, 2);
-            }
-            else
-            {
-                trns_px[0] = ctx->trns.gray & mask;
             }
         }
     }
