@@ -6784,28 +6784,15 @@ static void defilter_avg4(size_t rowbytes, unsigned char *row, const unsigned ch
 
 static uint8x8_t paeth_arm(uint8x8_t a, uint8x8_t b, uint8x8_t c)
 {
-    uint8x8_t d, e;
-    uint16x8_t p1, pa, pb, pc;
-
-    p1 = vaddl_u8(a, b); /* a + b */
-    pc = vaddl_u8(c, c); /* c * 2 */
-    pa = vabdl_u8(b, c); /* pa */
-    pb = vabdl_u8(a, c); /* pb */
-    pc = vabdq_u16(p1, pc); /* pc */
-
-    p1 = vcleq_u16(pa, pb); /* pa <= pb */
-    pa = vcleq_u16(pa, pc); /* pa <= pc */
-    pb = vcleq_u16(pb, pc); /* pb <= pc */
-
-    p1 = vandq_u16(p1, pa); /* pa <= pb && pa <= pc */
-
-    d = vmovn_u16(pb);
-    e = vmovn_u16(p1);
-
-    d = vbsl_u8(d, b, c);
-    e = vbsl_u8(e, a, d);
-
-    return e;
+    /* Paeth selects the high endpoint when 3c <= 2lo + hi,
+     * the low endpoint when 3c >= lo + 2hi, and c in between. */
+    uint8x8_t lo = vmin_u8(a, b);
+    uint8x8_t hi = vmax_u8(a, b);
+    uint16x8_t triple = vaddw_u8(vaddl_u8(c, c), c);
+    int16x8_t t = vreinterpretq_s16_u16(vsubq_u16(triple, vaddl_u8(a, b)));
+    uint8x8_t high = vmovn_u16(vcleq_s16(t, vreinterpretq_s16_u16(vmovl_u8(lo))));
+    uint8x8_t low = vmovn_u16(vcgeq_s16(t, vreinterpretq_s16_u16(vmovl_u8(hi))));
+    return vbsl_u8(high, hi, vbsl_u8(low, lo, c));
 }
 
 static void defilter_paeth3(size_t rowbytes, unsigned char *row, const unsigned char *prev_row)
