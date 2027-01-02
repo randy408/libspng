@@ -289,6 +289,7 @@ struct spng_ctx
 
     /* used to reset the above in case of an error */
     struct spng_chunk_bitfield prev_stored;
+    struct spng_chunk_bitfield prev_file;
 
     struct spng_chunk first_idat, last_idat;
 
@@ -2355,6 +2356,26 @@ static void chunk_undo(spng_ctx *ctx)
     ctx->n_chunks--;
 }
 
+static void iccp_undo(spng_ctx *ctx)
+{
+    spng__free(ctx, ctx->iccp.profile);
+
+    decrease_cache_usage(ctx, ctx->iccp.profile_len);
+
+    ctx->iccp.profile = NULL;
+    ctx->iccp.profile_len = 0;
+}
+
+static void exif_undo(spng_ctx *ctx)
+{
+    spng__free(ctx, ctx->exif.data);
+
+    decrease_cache_usage(ctx, ctx->exif.length);
+
+    ctx->exif.data = NULL;
+    ctx->exif.length = 0;
+}
+
 static int read_non_idat_chunks(spng_ctx *ctx)
 {
     int ret;
@@ -2364,6 +2385,7 @@ static int read_non_idat_chunks(spng_ctx *ctx)
     ctx->discard = 0;
     ctx->undo = NULL;
     ctx->prev_stored = ctx->stored;
+    ctx->prev_file = ctx->file;
 
     while( !(ret = read_header(ctx)))
     {
@@ -2372,12 +2394,14 @@ static int read_non_idat_chunks(spng_ctx *ctx)
             if(ctx->undo) ctx->undo(ctx);
 
             ctx->stored = ctx->prev_stored;
+            ctx->file = ctx->prev_file;
         }
 
         ctx->discard = 0;
         ctx->undo = NULL;
 
         ctx->prev_stored = ctx->stored;
+        ctx->prev_file = ctx->file;
         chunk = ctx->current_chunk;
 
         if(!memcmp(chunk.type, type_idat, 4))
@@ -2722,6 +2746,7 @@ static int read_non_idat_chunks(spng_ctx *ctx)
 
                 ctx->exif = exif;
 
+                ctx->undo = exif_undo;
                 ctx->stored.exif = 1;
             }
             else if(!memcmp(chunk.type, type_iccp, 4))
@@ -2757,6 +2782,7 @@ static int read_non_idat_chunks(spng_ctx *ctx)
 
                 if(ret) return ret;
 
+                if(!ctx->user.iccp) ctx->undo = iccp_undo;
                 ctx->stored.iccp = 1;
             }
              else if(!memcmp(chunk.type, type_text, 4) ||
@@ -3195,6 +3221,7 @@ static int read_chunks(spng_ctx *ctx, int only_ihdr)
                         if(ctx->undo) ctx->undo(ctx);
 
                         ctx->stored = ctx->prev_stored;
+                        ctx->file = ctx->prev_file;
 
                         ctx->discard = 0;
                         ctx->undo = NULL;

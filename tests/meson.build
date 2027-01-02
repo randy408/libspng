@@ -36,6 +36,9 @@ test('info', test_exe, args : 'info')
 cpp_exe = executable('cpp_exe', 'test.cpp', dependencies : spng_dep)
 test('cpp_test', cpp_exe)
 
+crc_discard_exe = executable('crc_discard', 'crc_discard.c', dependencies : spng_dep)
+test('crc_discard', crc_discard_exe)
+
 subdir('images')
 subdir('crashers')
 subdir('misc')
